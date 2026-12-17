@@ -1,0 +1,71 @@
+import requests
+import socket
+from datetime import datetime
+
+# List of recommended security headers to check
+SECURITY_HEADERS = [
+    "Content-Security-Policy",
+    "Strict-Transport-Security",
+    "X-Content-Type-Options",
+    "X-Frame-Options",
+    "Referrer-Policy"
+]
+
+def check_port(host: str, port: int) -> bool:
+    """Checks if a local lab service port is open."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(2)
+        return s.connect_ex((host, port)) == 0
+
+def audit_http_headers(url: str) -> dict:
+    """Audits a local web application for missing defensive security headers."""
+    findings = {"url": url, "status": None, "missing_headers": [], "present_headers": {}}
+    try:
+        response = requests.get(url, timeout=5)
+        findings["status"] = response.status_code
+        
+        for header in SECURITY_HEADERS:
+            if header in response.headers:
+                findings["present_headers"][header] = response.headers[header]
+            else:
+                findings["missing_headers"].append(header)
+    except requests.RequestException as e:
+        findings["error"] = str(e)
+        
+    return findings
+
+def generate_markdown_report(audit_data: dict, filename: str = "lab_audit_report.md"):
+    """Generates a clean Markdown summary of the configuration audit."""
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write(f"# Local Lab Security Configuration Report\n")
+        f.write(f"**Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.write(f"**Target:** {audit_data['url']}\n\n")
+        
+        if "error" in audit_data:
+            f.write(f"## Error\nCould not reach target: `{audit_data['error']}`\n")
+            return
+
+        f.write(f"## Summary\n- **HTTP Status:** {audit_data['status']}\n")
+        f.write(f"- **Missing Security Headers:** {len(audit_data['missing_headers'])}\n\n")
+        
+        f.write("## Findings & Remediation\n")
+        if not audit_data["missing_headers"]:
+            f.write("All baseline security headers are properly configured.\n")
+        else:
+            for header in audit_data["missing_headers"]:
+                f.write(f"- **[Low] Missing `{header}`**: Configure the web server to include this header to mitigate client-side attacks.\n")
+
+if __name__ == "__main__":
+    # Example targeting a local lab container (e.g., localhost:8080)
+    TARGET_HOST = "127.0.0.1"
+    TARGET_PORT = 8080
+    TARGET_URL = f"http://{TARGET_HOST}:{TARGET_PORT}"
+
+    print(f"[*] Checking if lab target {TARGET_HOST}:{TARGET_PORT} is up...")
+    if check_port(TARGET_HOST, TARGET_PORT):
+        print("[+] Target is online. Running HTTP header audit...")
+        results = audit_http_headers(TARGET_URL)
+        generate_markdown_report(results)
+        print("[+] Audit complete. Report saved to lab_audit_report.md")
+    else:
+        print("[-] Target port is closed. Ensure your local Docker container or VM is running.")
